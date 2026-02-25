@@ -74,6 +74,26 @@ http {
         client_max_body_size 50M;
 
         # ==========================================
+        # /api/legacy/* 경로: 메인 서버로 프록시 (Spring Security 검증)
+        # 성능 비교용 레거시 경로: Client → Nginx → Main Server → AI Server → Bedrock
+        # ==========================================
+        location /api/legacy/ {
+            proxy_pass http://main_server;
+            proxy_http_version 1.1;
+
+            proxy_set_header Connection '';
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header Authorization $http_authorization;
+
+            proxy_connect_timeout 60s;
+            proxy_send_timeout 120s;
+            proxy_read_timeout 300s;
+        }
+
+        # ==========================================
         # /api/* 경로: 메인 서버로 프록시 (Spring Security 검증)
         # ==========================================
         location /api/ {
@@ -211,7 +231,9 @@ http {
 
                 -- JWT 검증
                 ngx.log(ngx.WARN, "=== DEBUG: Starting JWT verification ===")
+                local lua_auth_start = ngx.now()
                 local jwt_obj = jwt:verify(jwt_secret, token)
+                local lua_auth_ms = math.floor((ngx.now() - lua_auth_start) * 1000)
 
                 -- [DEBUG 5] JWT 검증 결과
                 ngx.log(ngx.WARN, "=== DEBUG: JWT verified: ", tostring(jwt_obj.verified))
@@ -226,6 +248,7 @@ http {
                     return ngx.exit(401)
                 end
 
+                ngx.log(ngx.WARN, "[성능] Nginx Lua 인증 처리: ", lua_auth_ms, "ms")
                 ngx.log(ngx.WARN, "=== DEBUG: JWT VALID - Proceeding to AI server ===")
             }
 
